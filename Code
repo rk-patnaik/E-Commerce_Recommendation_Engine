@@ -1,0 +1,126 @@
+import pandas as pd
+import numpy as np
+from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.model_selection import train_test_split
+
+data = {
+    "user_id": [1,1,1,2,2,2,3,3,3,4,4,5,5,5,6,6,7,7,8,8],
+    "item_id": [101,102,103,101,104,105,102,103,106,101,106,103,104,105,102,105,101,104,103,106],
+    "rating":  [5,4,3,4,5,3,4,5,2,5,4,4,3,5,3,4,2,5,4,5]
+}
+
+df = pd.DataFrame(data)
+df.head()
+
+
+user_counts = df['user_id'].value_counts()
+item_counts = df['item_id'].value_counts()
+
+df = df[
+    df['user_id'].isin(user_counts[user_counts >= 2].index) &
+    df['item_id'].isin(item_counts[item_counts >= 2].index)
+]
+
+df.reset_index(drop=True, inplace=True)
+df
+
+user_item_matrix = train_df.pivot_table(
+    index='user_id',
+    columns='item_id',
+    values='rating',
+    fill_value=0
+)
+
+user_item_matrix
+
+
+user_similarity = cosine_similarity(user_item_matrix)
+user_similarity_df = pd.DataFrame(
+    user_similarity,
+    index=user_item_matrix.index,
+    columns=user_item_matrix.index
+)
+
+
+def recommend_user_based(user_id, k=5):
+    if user_id not in user_item_matrix.index:
+        return []
+
+    # Similarities for the target user
+    sim_scores = user_similarity_df.loc[user_id]
+
+    # Remove self-similarity
+    sim_scores = sim_scores.drop(user_id)
+
+    # Ratings from other users
+    other_users_ratings = user_item_matrix.loc[sim_scores.index]
+
+    # Weighted sum of ratings
+    weighted_sum = np.dot(sim_scores.values, other_users_ratings.values)
+
+    # Normalize
+    normalization = sim_scores.sum()
+    if normalization == 0:
+        return []
+
+    scores = weighted_sum / normalization
+
+    scores = pd.Series(scores, index=user_item_matrix.columns)
+
+    # Remove already rated items
+    already_rated = user_item_matrix.loc[user_id]
+    scores = scores[already_rated == 0]
+
+    return scores.sort_values(ascending=False).head(k).index.tolist()
+
+
+item_similarity = cosine_similarity(user_item_matrix.T)
+item_similarity_df = pd.DataFrame(
+    item_similarity,
+    index=user_item_matrix.columns,
+    columns=user_item_matrix.columns
+)
+
+
+def recommend_item_based(user_id, k=5):
+    user_ratings = user_item_matrix.loc[user_id]
+    scores = pd.Series(dtype=float)
+
+    for item, rating in user_ratings.items():
+        if rating > 0:
+            scores = scores.add(item_similarity_df[item] * rating, fill_value=0)
+
+    scores = scores[user_ratings == 0]
+    return scores.sort_values(ascending=False).head(k).index.tolist()
+
+
+def precision_recall_at_k(test_df, recommender, k=5):
+    precisions, recalls = [], []
+
+    for user in test_df['user_id'].unique():
+        true_items = test_df[test_df['user_id'] == user]['item_id'].tolist()
+        if not true_items:
+            continue
+
+        recommended_items = recommender(user, k)
+        if not recommended_items:
+            continue
+
+        hits = len(set(recommended_items) & set(true_items))
+        precisions.append(hits / k)
+        recalls.append(hits / len(true_items))
+
+    return np.mean(precisions), np.mean(recalls)
+
+
+p_user, r_user = precision_recall_at_k(test_df, recommend_user_based)
+p_item, r_item = precision_recall_at_k(test_df, recommend_item_based)
+
+print(f"User-Based CF → Precision@5: {p_user:.2f}, Recall@5: {r_user:.2f}")
+print(f"Item-Based CF → Precision@5: {p_item:.2f}, Recall@5: {r_item:.2f}")
+
+
+sample_user = user_item_matrix.index[0]
+
+print("User-Based Recommendations:", recommend_user_based(sample_user))
+print("Item-Based Recommendations:", recommend_item_based(sample_user))
